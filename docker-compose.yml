@@ -1,0 +1,84 @@
+# Saudi Grid Electricity Demand & Cooling Load pipeline (Group 3)
+# Start DB:   docker compose up -d db
+# Stop:       docker compose down        (data kept in "g3_pgdata" volume)
+# Reset DB:   docker compose down -v     (deletes data; db/init re-runs on next start)
+# Run whole pipeline inside Docker (optional):  docker compose run --rm pipeline
+# Dashboard:  docker compose --profile dashboard up -d metabase
+#             docker compose --profile dashboard run --rm metabase_setup
+#             then open http://localhost:3013
+
+services:
+  db:
+    image: postgres:16
+    container_name: g3_grid_db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: UTC
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - g3_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+
+  pipeline:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./data:/app/data
+      - ./outputs:/app/outputs
+    command: ["python", "run_pipeline.py"]
+    profiles: ["pipeline"]
+
+  # ---------------------------------------------------------------- dashboard
+  metabase:
+    image: metabase/metabase:latest
+    container_name: g3_metabase
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MB_DB_FILE: /metabase-data/metabase.db
+      MB_SITE_LOCALE: en
+    ports:
+      - "${MB_PORT:-3013}:3000"
+    volumes:
+      - g3_metabase:/metabase-data
+    profiles: ["dashboard"]
+
+  metabase_setup:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+      metabase:
+        condition: service_started
+    environment:
+      MB_URL: http://metabase:3000
+      MB_ADMIN_EMAIL: ${MB_ADMIN_EMAIL:-group3@uqu-project.local}
+      MB_ADMIN_PASSWORD: ${MB_ADMIN_PASSWORD:-Grid3-Dashboard-2026}
+      MB_DB_READER_PASSWORD: ${MB_DB_READER_PASSWORD:-grid_reader_2026}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command: ["python", "dashboard/setup_metabase.py"]
+    profiles: ["dashboard"]
+
+volumes:
+  g3_pgdata:
+  g3_metabase:
