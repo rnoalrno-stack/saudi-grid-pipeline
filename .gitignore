@@ -1,0 +1,6 @@
+.env
+__pycache__/
+data/raw/
+outputs/
+*.pyc
+_team_packages/
